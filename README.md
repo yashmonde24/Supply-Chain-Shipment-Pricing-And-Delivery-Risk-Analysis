@@ -5,10 +5,10 @@ A health-supply organization ships medicines and test kits to 15 countries throu
 
 This project analyzes shipment pricing and delivery data (structured after the real-world SCMS Supply Chain Shipment Pricing dataset) to answer three questions procurement and logistics leadership actually ask: Are we hitting delivery deadlines? Which vendors and shipment modes are worth the cost? Where is spend concentrated, and is it moving in the right direction?
 
-Problem statement :
+**Problem statement** :
  Only 63% of shipments arrive on time. It isn’t clear whether the delays and freight costs  come from particular countries, vendors or shipping modes or from how the whole operation  runs.
 
-Objective :
+**Objective** :
  - Measure on-time delivery, freight cost, and vendor performance.
  - Find out whether delays are concentrated in a few places or spread everywhere.
  - Test whether the gaps between countries, vendors, and shipping modes are real or could     be chance.
