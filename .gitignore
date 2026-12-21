@@ -12,6 +12,11 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+python\__pycache__
+python\components\__pycache__
+python\app_pages\__pycache__
+python\services\__pycache__
+python\utils\__pycache__
 
 # Tooling / virtual environments
 venv/
