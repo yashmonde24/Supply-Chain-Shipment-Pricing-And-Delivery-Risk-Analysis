@@ -115,7 +115,6 @@ Pipeline:
 - The 63% on-time rate covers 5,700 of 6,000 shipments. The other 300 have no delivery date and are left out.
 - Weight or freight cost is missing for about 14% of shipments, so the cost analysis uses the 5,175 shipments with complete data.
 - Lead time counts from the day the order is sent to the vendor to the day of delivery.
-- "Not significant" means the data cannot show a difference, not that none exists. - -Differences between vendors and between countries were not tested.
 - Weight and quantity rise together, so their separate effects on freight cost are hard to pull apart.
 - The AI assistant writes SQL from plain-English questions. Check important answers against the KPI views.
 - Streamlit Community Cloud secrets must stay synchronized with database_service.py lookup keys (NEON_DB_URL), and cached DB engines (@st.cache_resource) should be cleared/rebooted after secret rotations.
