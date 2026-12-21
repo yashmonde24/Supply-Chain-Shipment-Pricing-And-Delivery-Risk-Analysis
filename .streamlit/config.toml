@@ -8,3 +8,9 @@ backgroundColor = "#462E2A"
 secondaryBackgroundColor = "#5A4A42"
 textColor = "#FAF6F2"
 font = "sans serif"
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass

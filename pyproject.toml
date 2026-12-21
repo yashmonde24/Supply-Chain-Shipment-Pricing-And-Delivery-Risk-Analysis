@@ -7,7 +7,9 @@ authors = [
     { name = "yash24-sigma", email = "realyashmonde956@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "python-dotenv>=1.2.4",
+]
 
 [project.scripts]
 supply-chain-shipment-pricing-and-delivery-risk-analysis = "supply_chain_shipment_pricing_and_delivery_risk_analysis:main"
