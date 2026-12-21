@@ -1,0 +1,44 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Tooling / virtual environments
+venv/
+.venv/
+.uv/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs & evaluation outputs
+*.log
+python/tests/evaluation_log.csv
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Local DB dumps / large data snapshots
+*.sql
+*.dump
+*.parquet
+
+# Non-usable files
+python/components/charts.py
+python/components/chart_components.py
+python/components/kpi_cards.py
+clean_shipment_pricing
+

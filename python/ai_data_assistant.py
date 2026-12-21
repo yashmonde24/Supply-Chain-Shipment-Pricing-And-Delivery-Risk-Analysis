@@ -1,47 +1,31 @@
-
-import os
 import re
-import pandas as pd
-from sqlalchemy import create_engine, text
-from google import genai
-from google.genai import types
-from dotenv import load_dotenv 
 from pathlib import Path
-import time
+import pandas as pd
+from dotenv import load_dotenv
+from sqlalchemy import text
 
-loaded = load_dotenv(override=True)
+# ENVIRONMENT CONFIGURATION
+BASE_DIR = Path(__file__).resolve().parent
+ENV_PATH = BASE_DIR / ".env"
+if not ENV_PATH.exists():
+    ENV_PATH = BASE_DIR.parent / ".env"
 
-# Connect Database and Load Data 
- 
-DB_USER = os.getenv("DB_USER")
-DB_PASSWORD = os.getenv("DB_PASSWORD")
-DB_HOST = os.getenv("DB_HOST")
-DB_PORT = os.getenv("DB_PORT")
-DB_NAME = os.getenv("DB_NAME")
+load_dotenv(dotenv_path=ENV_PATH, override=False)
 
-engine = create_engine(
-    f"postgresql+psycopg2://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+from services.database_service import get_engine
+from services.gemini_service import generate_response
+from services.sql_validator import validate_sql
+
+engine = get_engine()
+TABLE_NAME = "clean_shipment_pricing"
+
+LOW_CARDINALITY_COLS = (
+    "is_on_time",
+    "shipment_mode",
+    "product_group",
+    "country",
 )
 
-# LLM Connection 
-
-client = genai.Client()  # reads GEMINI_API_KEY from environment
-MODEL = "gemini-3.5-flash-lite" # LLM model name 
-
-response = client.models.generate_content(
-    model="gemini-3.5-flash-lite" \
-    "",
-    contents="Hello! Confirm that you can read this request.",
-)
-
-print("API Check Response:", response.text)
-
-time.sleep(2) # Time Delay (2) : Pause after startup check so initial quota resets
-
-
-TABLE_NAME = "clean_shipment_pricing" # Table name , exists in Database
-
-# Fetch Schema from Database 
 
 def get_table_schema(table_name: str) -> str:
     query = text("""
@@ -53,126 +37,190 @@ def get_table_schema(table_name: str) -> str:
     with engine.connect() as conn:
         result = conn.execute(query, {"table_name": table_name})
         columns = result.fetchall()
+
     schema_lines = [f"  - {col} ({dtype})" for col, dtype in columns]
-    return f"Table: {table_name}\nColumns:\n" + "\n".join(schema_lines)
+    hints: list[str] = []
+
+    col_names = {col for col, _ in columns}
+    with engine.connect() as conn:
+        conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+        for col in LOW_CARDINALITY_COLS:
+            if col not in col_names:
+                continue
+            rows = conn.execute(
+                text(
+                    f"SELECT DISTINCT {col} FROM {table_name} "
+                    f"WHERE {col} IS NOT NULL ORDER BY {col} LIMIT 25;"
+                )
+            ).fetchall()
+            values = [str(r[0]) for r in rows]
+            if values:
+                hints.append(f"  - {col}: {', '.join(values)} (NULLs also exist)")
+
+    hint_block = "\nSample values:\n" + "\n".join(hints) if hints else ""
+    return f"Table: {table_name}\nColumns:\n" + "\n".join(schema_lines) + hint_block
 
 
-# Generate SQL query from natural language question 
+def generate_sql(question, schema, context=None):
+    conversation_context = context or "No previous conversation."
 
-def generate_sql(question: str, schema: str) -> str:
-    system_prompt = f"""You are a PostgreSQL expert. Given a table schema and a
-question, write ONE PostgreSQL SELECT query that answers it.
+    prompt = f"""
+                You are a PostgreSQL expert and supply chain data analyst.
 
-{schema}
+                Database schema:
+                {schema}
 
-Rules:
-- Output ONLY the SQL query, no explanation, no markdown code fences.
-- ONLY generate SELECT statements. Never DROP, DELETE, UPDATE, INSERT, ALTER, TRUNCATE, GRANT, or CREATE.
-- Always add a LIMIT clause (default 20) unless the question asks for an aggregate (COUNT, AVG, SUM) that returns one row.
-- Use column names exactly as given in the schema.
-"""
-    response = client.models.generate_content(
-        model=MODEL,
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            temperature=0.0,  # deterministic SQL generation, not creative writing
-            max_output_tokens=500,
-        ),
-        contents=question,
-    )
-    sql = response.text.strip()
-    # Strip markdown fences if the model adds them despite instructions
-    sql = re.sub(r"^```sql\s*|\s*```$", "", sql, flags=re.MULTILINE).strip()
+                Previous conversation:
+                {conversation_context}
+
+                Current question:
+                {question}
+
+                Rules:
+                - Generate one PostgreSQL SELECT query.
+                - Use only columns and exact values present in the schema and sample values.
+                - For is_on_time, use 'YES' for on-time and 'NO' for late (never boolean TRUE/FALSE or lowercase).
+                - For on-time delivery rate (percentage 0-100), use:
+                100.0 * SUM(CASE WHEN is_on_time = 'YES' THEN 1 ELSE 0 END) / NULLIF(COUNT(is_on_time), 0)
+                Do NOT use COUNT(*) in the denominator because NULL rows must be excluded.
+                - Resolve references using previous conversation when relevant.
+                - Do not generate INSERT, UPDATE, DELETE, DROP, or other data-modification statements.
+                - Add LIMIT 20 for ordinary multi-row result queries (omit for single scalar aggregates).
+                - Return SQL only, without markdown formatting.
+
+                Examples:
+                Q: What is the overall on-time delivery rate?
+                SQL: SELECT 100.0 * SUM(CASE WHEN is_on_time = 'YES' THEN 1 ELSE 0 END) / NULLIF(COUNT(is_on_time), 0) AS on_time_rate FROM clean_shipment_pricing;
+
+                Q: How many shipments were late?
+                SQL: SELECT COUNT(*) AS late_shipments FROM clean_shipment_pricing WHERE is_on_time = 'NO';
+            """
+
+    sql = generate_response(prompt)
+    sql = re.sub(
+        r"^```(?:sql)?\s*|\s*```$",
+        "",
+        sql.strip(),
+        flags=re.IGNORECASE | re.MULTILINE,
+    ).strip()
     return sql
 
 
-# Validation  Layer : 
+def execute_query(query):
+    validation = validate_sql(query)
+    if not validation["valid"]:
+        return {
+            "success": False,
+            "data": None,
+            "error": validation["reason"],
+        }
 
-# - Validate the SQL before running it. 
-# - Don't trust the LLM blindly. 
-# - It re-checks the query text regardless of what the system prompt asked for.
+    try:
+        cleaned = query.strip().rstrip(";")
+        limited_query = f"""
+        SELECT *
+        FROM ({cleaned}) AS validated_query
+        LIMIT 1000
+        """
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+            result = pd.read_sql(text(limited_query), connection)
 
-BLOCKED_KEYWORDS = [
-    "DROP", "DELETE", "UPDATE", "INSERT", "ALTER", "TRUNCATE",
-    "GRANT", "REVOKE", "CREATE", "EXECUTE", "CALL", ";--", "/*"
-]
+        return {
+            "success": True,
+            "data": result,
+            "error": None,
+        }
+    except Exception as error:
+        return {
+            "success": False,
+            "data": None,
+            "error": str(error),
+        }
 
-def validate_sql(sql: str) -> tuple[bool, str]:
-    sql_upper = sql.upper().strip()
-
-    if not sql_upper.startswith("SELECT"):
-        return False, "Rejected: query does not start with SELECT."
-
-    for keyword in BLOCKED_KEYWORDS:
-        if keyword in sql_upper:
-            return False, f"Rejected: query contains blocked keyword '{keyword}'."
-
-    # Reject multiple statements (semicolon followed by more content)
-    if sql.strip().rstrip(";").count(";") > 0 :
-        return False, "Rejected: multiple statements not allowed."
-
-    return True, "OK"
-
-# Execute the validated query
-
-def run_query(sql: str) -> pd.DataFrame:
-    with engine.connect() as conn:
-        return pd.read_sql(text(sql), conn)
-
-
-# Summarize the result in plain English
 
 def summarize_result(question: str, result_df: pd.DataFrame) -> str:
     if result_df.empty:
         return "No results found for that question."
 
     result_text = result_df.head(20).to_string(index=False)
-    response = client.models.generate_content(
-        model=MODEL,
-        config=types.GenerateContentConfig(
-            system_instruction="Answer the user's question in 2-2 plain-Eh sentences based only on the query result data given. Do not invent numbers not present in the data.",
-            temperature=0.2,
-            max_output_tokens=300,
-        ),
-        contents=f"Question: {question}\n\nQuery result:\n{result_text}",
-    )
-    return response.text.strip()
+    prompt = f"""
+                You are a supply chain data analyst.
+
+                Answer the user's question in 2-3 plain-English sentences.
+                Use only the information present in the query results.
+                Do not invent figures or make unsupported assumptions.
+
+                User question:
+                {question}
+
+                Query results:
+                {result_text}
+            """
+    return generate_response(prompt)
 
 
-#  Full pipeline: question in, answer out
+def ask(question: str, context=None, verbose: bool = True) -> dict:
+    try:
+        schema = get_table_schema(TABLE_NAME)
+        sql = generate_sql(question=question, schema=schema, context=context)
+        validation = validate_sql(sql)
 
-def ask(question: str, verbose: bool = True) -> dict:
-    schema = get_table_schema(TABLE_NAME)
-    sql = generate_sql(question, schema)
+        if not validation["valid"]:
+            return {
+                "question": question,
+                "sql": sql,
+                "valid": False,
+                "answer": None,
+                "result": None,
+                "error": validation["reason"],
+            }
 
-    is_valid, reason = validate_sql(sql)
-    if not is_valid:
+        query_result = execute_query(sql)
+        if not query_result["success"]:
+            return {
+                "question": question,
+                "sql": sql,
+                "valid": True,
+                "answer": None,
+                "result": None,
+                "error": query_result["error"],
+            }
+
+        result_df = query_result["data"]
+        answer = summarize_result(question, result_df)
+
+        response = {
+            "question": question,
+            "sql": sql,
+            "valid": True,
+            "answer": answer,
+            "result": result_df,
+            "error": None,
+        }
+
         if verbose:
-            print(f"Generated SQL blocked: {reason}\nSQL was: {sql}")
-        return {"question": question, "sql": sql, "valid": False, "reason": reason}
+            print(f"\nGenerated SQL:\n{sql}")
+            print(f"\nAnswer:\n{answer}")
+            print("\nQuery results:")
+            print(result_df.head(10))
 
-    if verbose:
-        print(f"\nGenerated SQL:\n{sql}\n")
+        return response
 
-    result_df = run_query(sql)
+    except Exception as error:
+        if verbose:
+            print(f"Assistant error: {error}")
+        return {
+            "question": question,
+            "sql": None,
+            "valid": False,
+            "answer": None,
+            "result": None,
+            "error": str(error),
+        }
 
-    time.sleep(2) # Time Delay (2) : Pause before sending results back to Gemini for summarization
-
-
-    answer = summarize_result(question, result_df)
-
-    if verbose:
-        print(f"Answer: {answer}\n")
-        print("Underlying data:")
-        print(result_df.head(10).to_string(index=False))
-
-    return {"question": question, "sql": sql, "valid": True, "answer": answer, "data": result_df}
-
-
-# Interactive CLI
 
 if __name__ == "__main__":
-
     print("Supply Chain Data Assistant — ask a question in plain English.")
     print("Type 'quit' to exit.\n")
     print("Example: 'Which vendor has the worst on-time delivery rate in Nigeria?'\n")
@@ -187,6 +235,4 @@ if __name__ == "__main__":
             ask(user_question)
         except Exception as e:
             print(f"Error: {e}")
-
-        time.sleep(2) # Time Delay (3) : Pause before accepting the next user command
         print("-" * 60)

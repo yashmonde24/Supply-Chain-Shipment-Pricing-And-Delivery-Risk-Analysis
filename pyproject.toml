@@ -1,0 +1,17 @@
+[project]
+name = "supply-chain-shipment-pricing-and-delivery-risk-analysis"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "yash24-sigma", email = "realyashmonde956@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+supply-chain-shipment-pricing-and-delivery-risk-analysis = "supply_chain_shipment_pricing_and_delivery_risk_analysis:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
