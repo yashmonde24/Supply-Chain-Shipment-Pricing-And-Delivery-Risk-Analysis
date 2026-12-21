@@ -1,6 +1,5 @@
-# Streamlit theme that matches the Power BI dashboard (colors sampled from Dashboard.pdf).
-# Keep this file at:  .streamlit/config.toml  next to streamlit_app.py
-# Delete it to go back to Streamlit's default look.
+# UI / THEME controls
+
 
 [theme]
 base = "dark"
